@@ -1,0 +1,595 @@
+-- =====================================================
+-- TELEPORT GUN + RECALL SYSTEM (Client-Side Sandbox)
+-- วางใน StarterPlayerScripts หรือ LocalScript
+-- =====================================================
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local LocalPlayer = Players.LocalPlayer
+
+-- === ตัวแปรหลัก ===
+local TeleportGun = {
+    IsEnabled = false,
+    TargetPosition = nil,
+    LastPosition = nil,
+    RecallPosition = nil,
+    Character = nil,
+    Humanoid = nil,
+    RootPart = nil,
+    
+    -- การตั้งค่า
+    Settings = {
+        MaxRange = 300,
+        TeleportDelay = 0.5,
+        BeamColor = Color3.new(0, 1, 0.5),
+        RecallColor = Color3.new(1, 0.5, 0),
+        TrailDuration = 0.3,
+        Cooldown = 2
+    },
+    
+    -- สถานะ Cooldown
+    CooldownTimer = 0,
+    IsTeleporting = false
+}
+
+-- === ระบบ UI ===
+local UI = {}
+UI.__index = UI
+
+function UI:Create()
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "TeleportGunUI"
+    screenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+    screenGui.ResetOnSpawn = false
+    
+    -- === Main Frame ===
+    local mainFrame = Instance.new("Frame")
+    mainFrame.Size = UDim2.new(0, 320, 0, 180)
+    mainFrame.Position = UDim2.new(0.5, -160, 0.5, -90)
+    mainFrame.BackgroundColor3 = Color3.new(0.08, 0.08, 0.12)
+    mainFrame.BackgroundTransparency = 0.15
+    mainFrame.BorderSizePixel = 0
+    mainFrame.Parent = screenGui
+    
+    -- Glass Effect
+    local blur = Instance.new("BlurEffect")
+    blur.Size = 10
+    blur.Parent = mainFrame
+    
+    -- Corner
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 16)
+    corner.Parent = mainFrame
+    
+    -- Stroke
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.new(0.3, 0.8, 1)
+    stroke.Thickness = 2
+    stroke.Transparency = 0.5
+    stroke.Parent = mainFrame
+    
+    -- === Title ===
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 40)
+    title.Position = UDim2.new(0, 0, 0, 5)
+    title.BackgroundTransparency = 1
+    title.Text = "🌀 TELEPORT GUN"
+    title.TextColor3 = Color3.new(0.3, 0.9, 1)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 22
+    title.TextScaled = false
+    title.Parent = mainFrame
+    
+    -- === Status Display ===
+    local statusFrame = Instance.new("Frame")
+    statusFrame.Size = UDim2.new(1, -20, 0, 30)
+    statusFrame.Position = UDim2.new(0, 10, 0, 50)
+    statusFrame.BackgroundColor3 = Color3.new(0.15, 0.15, 0.2)
+    statusFrame.BackgroundTransparency = 0.5
+    statusFrame.BorderSizePixel = 0
+    statusFrame.Parent = mainFrame
+    
+    local statusCorner = Instance.new("UICorner")
+    statusCorner.CornerRadius = UDim.new(0, 8)
+    statusCorner.Parent = statusFrame
+    
+    local statusText = Instance.new("TextLabel")
+    statusText.Size = UDim2.new(1, 0, 1, 0)
+    statusText.BackgroundTransparency = 1
+    statusText.Text = "🔴 พร้อมใช้งาน"
+    statusText.TextColor3 = Color3.new(0.5, 1, 0.5)
+    statusText.Font = Enum.Font.Gotham
+    statusText.TextSize = 14
+    statusText.Parent = statusFrame
+    
+    -- === Control Buttons ===
+    local btnFrame = Instance.new("Frame")
+    btnFrame.Size = UDim2.new(1, -20, 0, 40)
+    btnFrame.Position = UDim2.new(0, 10, 0, 90)
+    btnFrame.BackgroundTransparency = 1
+    btnFrame.Parent = mainFrame
+    
+    -- ปุ่ม Enable/Disable
+    local btnToggle = Instance.new("TextButton")
+    btnToggle.Size = UDim2.new(0.45, -5, 1, 0)
+    btnToggle.Position = UDim2.new(0, 0, 0, 0)
+    btnToggle.BackgroundColor3 = Color3.new(0.1, 0.6, 0.3)
+    btnToggle.TextColor3 = Color3.new(1, 1, 1)
+    btnToggle.Text = "🔫 เปิดใช้งาน"
+    btnToggle.Font = Enum.Font.GothamBold
+    btnToggle.TextSize = 14
+    btnToggle.BorderSizePixel = 0
+    btnToggle.Parent = btnFrame
+    
+    local btnCorner1 = Instance.new("UICorner")
+    btnCorner1.CornerRadius = UDim.new(0, 8)
+    btnCorner1.Parent = btnToggle
+    
+    -- ปุ่ม Recall
+    local btnRecall = Instance.new("TextButton")
+    btnRecall.Size = UDim2.new(0.45, -5, 1, 0)
+    btnRecall.Position = UDim2.new(0.55, 0, 0, 0)
+    btnRecall.BackgroundColor3 = Color3.new(0.6, 0.3, 0.1)
+    btnRecall.TextColor3 = Color3.new(1, 1, 1)
+    btnRecall.Text = "🔄 วาปกลับ"
+    btnRecall.Font = Enum.Font.GothamBold
+    btnRecall.TextSize = 14
+    btnRecall.BorderSizePixel = 0
+    btnRecall.Parent = btnFrame
+    
+    local btnCorner2 = Instance.new("UICorner")
+    btnCorner2.CornerRadius = UDim.new(0, 8)
+    btnCorner2.Parent = btnRecall
+    
+    -- === Cooldown Indicator ===
+    local cooldownBar = Instance.new("Frame")
+    cooldownBar.Size = UDim2.new(1, -20, 0, 6)
+    cooldownBar.Position = UDim2.new(0, 10, 0, 140)
+    cooldownBar.BackgroundColor3 = Color3.new(0.2, 0.2, 0.3)
+    cooldownBar.BorderSizePixel = 0
+    cooldownBar.Parent = mainFrame
+    
+    local cooldownCorner = Instance.new("UICorner")
+    cooldownCorner.CornerRadius = UDim.new(0, 4)
+    cooldownCorner.Parent = cooldownBar
+    
+    local cooldownFill = Instance.new("Frame")
+    cooldownFill.Size = UDim2.new(1, 0, 1, 0)
+    cooldownFill.BackgroundColor3 = Color3.new(0, 0.8, 0.4)
+    cooldownFill.BorderSizePixel = 0
+    cooldownFill.Parent = cooldownBar
+    
+    local fillCorner = Instance.new("UICorner")
+    fillCorner.CornerRadius = UDim.new(0, 4)
+    fillCorner.Parent = cooldownFill
+    
+    -- === Info Text ===
+    local infoText = Instance.new("TextLabel")
+    infoText.Size = UDim2.new(1, -20, 0, 20)
+    infoText.Position = UDim2.new(0, 10, 0, 152)
+    infoText.BackgroundTransparency = 1
+    infoText.Text = "🖱 คลิกขวาเพื่อวาป | R เพื่อวาปกลับ"
+    infoText.TextColor3 = Color3.new(0.6, 0.6, 0.8)
+    infoText.Font = Enum.Font.Gotham
+    infoText.TextSize = 12
+    infoText.Parent = mainFrame
+    
+    -- === Target Indicator (Crosshair) ===
+    local crosshair = Instance.new("Frame")
+    crosshair.Size = UDim2.new(0, 30, 0, 30)
+    crosshair.Position = UDim2.new(0.5, -15, 0.5, -15)
+    crosshair.BackgroundTransparency = 1
+    crosshair.Parent = screenGui
+    
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, 4, 0, 4)
+    dot.Position = UDim2.new(0.5, -2, 0.5, -2)
+    dot.BackgroundColor3 = Color3.new(1, 0, 0)
+    dot.BorderSizePixel = 0
+    dot.Parent = crosshair
+    
+    local line1 = Instance.new("Frame")
+    line1.Size = UDim2.new(0, 12, 0, 2)
+    line1.Position = UDim2.new(0.5, -6, 0, -6)
+    line1.BackgroundColor3 = Color3.new(1, 1, 1)
+    line1.BackgroundTransparency = 0.5
+    line1.BorderSizePixel = 0
+    line1.Parent = crosshair
+    
+    local line2 = Instance.new("Frame")
+    line2.Size = UDim2.new(0, 12, 0, 2)
+    line2.Position = UDim2.new(0.5, -6, 1, 4)
+    line2.BackgroundColor3 = Color3.new(1, 1, 1)
+    line2.BackgroundTransparency = 0.5
+    line2.BorderSizePixel = 0
+    line2.Parent = crosshair
+    
+    local line3 = Instance.new("Frame")
+    line3.Size = UDim2.new(0, 2, 0, 12)
+    line3.Position = UDim2.new(0, -6, 0.5, -6)
+    line3.BackgroundColor3 = Color3.new(1, 1, 1)
+    line3.BackgroundTransparency = 0.5
+    line3.BorderSizePixel = 0
+    line3.Parent = crosshair
+    
+    local line4 = Instance.new("Frame")
+    line4.Size = UDim2.new(0, 2, 0, 12)
+    line4.Position = UDim2.new(1, 4, 0.5, -6)
+    line4.BackgroundColor3 = Color3.new(1, 1, 1)
+    line4.BackgroundTransparency = 0.5
+    line4.BorderSizePixel = 0
+    line4.Parent = crosshair
+    
+    -- === Save references ===
+    UI.ScreenGui = screenGui
+    UI.MainFrame = mainFrame
+    UI.StatusText = statusText
+    UI.BtnToggle = btnToggle
+    UI.BtnRecall = btnRecall
+    UI.CooldownFill = cooldownFill
+    UI.Crosshair = crosshair
+    
+    return UI
+end
+
+-- === ฟังก์ชันสร้าง Beam Effect ===
+local function CreateBeam(startPos, endPos, color, duration)
+    local beam = Instance.new("Part")
+    beam.Name = "TeleportBeam"
+    beam.Size = Vector3.new(0.5, 0.5, (startPos - endPos).Magnitude)
+    beam.CFrame = CFrame.lookAt(startPos, endPos) * CFrame.new(0, 0, -(startPos - endPos).Magnitude / 2)
+    beam.BrickColor = BrickColor.new(color)
+    beam.Material = Enum.Material.Neon
+    beam.Anchored = true
+    beam.CanCollide = false
+    beam.Transparency = 0.3
+    beam.Parent = workspace
+    
+    -- อนุญาตให้ Sandbox ใช้งาน
+    table.insert(TeleportGun.Beams or {}, beam)
+    
+    -- Particle Effect
+    local particles = Instance.new("ParticleEmitter")
+    particles.Texture = "rbxassetid://15614746358" -- Sparkle
+    particles.Rate = 200
+    particles.Lifetime = NumberRange.new(0.3, 0.5)
+    particles.SpreadAngle = Vector2.new(20, 20)
+    particles.VelocityInheritance = 0
+    particles.Speed = NumberRange.new(5, 10)
+    particles.Color = ColorSequence.new(color)
+    particles.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0),
+        NumberSequenceKeypoint.new(1, 1)
+    })
+    particles.Size = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0.5),
+        NumberSequenceKeypoint.new(1, 0.1)
+    })
+    particles.Parent = beam
+    
+    -- Fade out
+    task.spawn(function()
+        local startTime = tick()
+        while tick() - startTime < duration do
+            local alpha = (tick() - startTime) / duration
+            beam.Transparency = 0.3 + (1 - alpha) * 0.7
+            beam.Size = Vector3.new(0.5 - alpha * 0.4, 0.5 - alpha * 0.4, beam.Size.Z)
+            task.wait()
+        end
+        beam:Destroy()
+    end)
+    
+    return beam
+end
+
+-- === ฟังก์ชันหลัก ===
+function TeleportGun:Initialize()
+    self.Character = LocalPlayer.Character
+    if not self.Character then
+        LocalPlayer.CharacterAdded:Connect(function(char)
+            self.Character = char
+            self.Humanoid = char:WaitForChild("Humanoid")
+            self.RootPart = char:WaitForChild("HumanoidRootPart")
+        end)
+        return
+    end
+    
+    self.Humanoid = self.Character:WaitForChild("Humanoid")
+    self.RootPart = self.Character:WaitForChild("HumanoidRootPart")
+    self.LastPosition = self.RootPart.Position
+    self.RecallPosition = self.RootPart.Position
+    
+    print("[TeleportGun] ระบบพร้อมใช้งาน!")
+end
+
+function TeleportGun:GetMousePosition()
+    local mouse = LocalPlayer:GetMouse()
+    local ray = mouse.UnitRay
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Blacklist
+    params.FilterDescendantsInstances = {self.Character, workspace.Terrain}
+    
+    local result = workspace:Raycast(ray.Origin, ray.Direction * self.Settings.MaxRange, params)
+    
+    if result then
+        return result.Position + result.Normal * 2
+    else
+        return ray.Origin + ray.Direction * self.Settings.MaxRange
+    end
+end
+
+function TeleportGun:Teleport()
+    if self.IsTeleporting then return end
+    if tick() - self.CooldownTimer < self.Settings.Cooldown then
+        UI.StatusText.Text = string.format("⏳ ระบบเย็น: %.1f วินาที", self.Settings.Cooldown - (tick() - self.CooldownTimer))
+        return
+    end
+    
+    if not self.IsEnabled then
+        UI.StatusText.Text = "⚠️ เปิดใช้งานก่อน!"
+        return
+    end
+    
+    if not self.RootPart then return end
+    
+    local targetPos = self:GetMousePosition()
+    local currentPos = self.RootPart.Position
+    local distance = (targetPos - currentPos).Magnitude
+    
+    if distance > self.Settings.MaxRange then
+        UI.StatusText.Text = "❌ ระยะไกลเกินไป!"
+        return
+    end
+    
+    if distance < 3 then
+        UI.StatusText.Text = "❌ ใกล้เกินไป!"
+        return
+    end
+    
+    -- เก็บตำแหน่งปัจจุบันเพื่อ Recall
+    self.RecallPosition = currentPos
+    self.LastPosition = currentPos
+    
+    -- สร้าง Beam
+    CreateBeam(currentPos, targetPos, self.Settings.BeamColor, self.Settings.TrailDuration)
+    
+    -- เอฟเฟคบริเวณจุดหมาย
+    local effect = Instance.new("Part")
+    effect.Size = Vector3.new(2, 2, 2)
+    effect.CFrame = CFrame.new(targetPos)
+    effect.BrickColor = BrickColor.new(self.Settings.BeamColor)
+    effect.Material = Enum.Material.Neon
+    effect.Anchored = true
+    effect.CanCollide = false
+    effect.Transparency = 0.5
+    effect.Parent = workspace
+    
+    -- เอฟเฟคระเบิด
+    local particles = Instance.new("ParticleEmitter")
+    particles.Texture = "rbxassetid://15614746358"
+    particles.Rate = 300
+    particles.Lifetime = NumberRange.new(0.5, 1)
+    particles.SpreadAngle = Vector2.new(360, 360)
+    particles.Speed = NumberRange.new(10, 20)
+    particles.Color = ColorSequence.new(self.Settings.BeamColor)
+    particles.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0),
+        NumberSequenceKeypoint.new(1, 1)
+    })
+    particles.Size = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 1),
+        NumberSequenceKeypoint.new(1, 0.1)
+    })
+    particles.Parent = effect
+    
+    task.delay(0.5, function()
+        effect:Destroy()
+    end)
+    
+    -- วาป
+    self.IsTeleporting = true
+    self.CooldownTimer = tick()
+    
+    -- ทำให้โปร่งใสระหว่างวาป
+    local humanoid = self.Humanoid
+    humanoid.PlatformStand = true
+    self.RootPart.Anchored = true
+    
+    -- Tween วาป
+    local tweenInfo = TweenInfo.new(
+        self.Settings.TeleportDelay,
+        Enum.EasingStyle.Quad,
+        Enum.EasingDirection.Out
+    )
+    
+    local tween = TweenService:Create(self.RootPart, tweenInfo, {
+        Position = targetPos
+    })
+    
+    -- อัพเดท UI
+    UI.StatusText.Text = "🌀 กำลังวาป..."
+    UI.BtnToggle.Text = "⏳ กำลังวาป..."
+    UI.BtnToggle.BackgroundColor3 = Color3.new(0.3, 0.3, 0.3)
+    
+    tween:Play()
+    tween.Completed:Wait()
+    
+    -- ปลดล็อค
+    self.RootPart.Anchored = false
+    humanoid.PlatformStand = false
+    self.IsTeleporting = false
+    
+    -- อัพเดท UI
+    UI.StatusText.Text = "✅ วาปสำเร็จ!"
+    UI.BtnToggle.Text = "🔫 เปิดใช้งาน"
+    UI.BtnToggle.BackgroundColor3 = Color3.new(0.1, 0.6, 0.3)
+    
+    -- แสดงข้อความสำเร็จ
+    task.delay(1.5, function()
+        if UI.StatusText then
+            UI.StatusText.Text = self.IsEnabled and "🟢 พร้อมใช้งาน" or "🔴 พร้อมใช้งาน"
+        end
+    end)
+end
+
+function TeleportGun:Recall()
+    if self.IsTeleporting then return end
+    if not self.RecallPosition then
+        UI.StatusText.Text = "❌ ไม่มีตำแหน่งให้วาปกลับ"
+        return
+    end
+    
+    if not self.RootPart then return end
+    
+    local currentPos = self.RootPart.Position
+    local recallPos = self.RecallPosition
+    
+    -- ตรวจสอบระยะ
+    if (currentPos - recallPos).Magnitude < 2 then
+        UI.StatusText.Text = "⚠️ คุณอยู่ที่นี่แล้ว!"
+        return
+    end
+    
+    -- สร้าง Beam สีส้ม
+    CreateBeam(currentPos, recallPos, self.Settings.RecallColor, self.Settings.TrailDuration)
+    
+    -- วาปกลับ
+    self.IsTeleporting = true
+    
+    self.Humanoid.PlatformStand = true
+    self.RootPart.Anchored = true
+    
+    local tweenInfo = TweenInfo.new(
+        0.3,
+        Enum.EasingStyle.Quad,
+        Enum.EasingDirection.Out
+    )
+    
+    local tween = TweenService:Create(self.RootPart, tweenInfo, {
+        Position = recallPos
+    })
+    
+    UI.StatusText.Text = "🔄 กำลังวาปกลับ..."
+    
+    tween:Play()
+    tween.Completed:Wait()
+    
+    self.RootPart.Anchored = false
+    self.Humanoid.PlatformStand = false
+    self.IsTeleporting = false
+    
+    UI.StatusText.Text = "✅ วาปกลับสำเร็จ!"
+    
+    task.delay(1.5, function()
+        if UI.StatusText then
+            UI.StatusText.Text = self.IsEnabled and "🟢 พร้อมใช้งาน" or "🔴 พร้อมใช้งาน"
+        end
+    end)
+end
+
+function TeleportGun:Toggle()
+    self.IsEnabled = not self.IsEnabled
+    
+    if self.IsEnabled then
+        UI.StatusText.Text = "🟢 เปิดใช้งานแล้ว"
+        UI.BtnToggle.Text = "🔴 ปิดใช้งาน"
+        UI.BtnToggle.BackgroundColor3 = Color3.new(0.6, 0.2, 0.2)
+        UI.Crosshair.Visible = true
+        print("[TeleportGun] เปิดใช้งาน")
+    else
+        UI.StatusText.Text = "🔴 ปิดใช้งานแล้ว"
+        UI.BtnToggle.Text = "🔫 เปิดใช้งาน"
+        UI.BtnToggle.BackgroundColor3 = Color3.new(0.1, 0.6, 0.3)
+        UI.Crosshair.Visible = false
+        print("[TeleportGun] ปิดใช้งาน")
+    end
+end
+
+-- === ตั้งค่า Input ===
+function TeleportGun:SetupInput()
+    -- คลิกขวา = วาป
+    UserInputService.InputBegan:Connect(function(input, gameProcessed)
+        if gameProcessed then return end
+        
+        if input.UserInputType == Enum.UserInputType.MouseButton2 then
+            self:Teleport()
+        end
+        
+        -- ปุ่ม R = Recall
+        if input.KeyCode == Enum.KeyCode.R then
+            self:Recall()
+        end
+    end)
+end
+
+-- === Cooldown UI Update ===
+function TeleportGun:UpdateCooldownUI()
+    task.spawn(function()
+        while wait() do
+            if UI.CooldownFill then
+                local elapsed = tick() - self.CooldownTimer
+                local progress = math.min(elapsed / self.Settings.Cooldown, 1)
+                UI.CooldownFill.Size = UDim2.new(progress, 0, 1, 0)
+                
+                -- เปลี่ยนสีตาม Cooldown
+                if progress < 0.3 then
+                    UI.CooldownFill.BackgroundColor3 = Color3.new(1, 0.2, 0.2)
+                elseif progress < 0.7 then
+                    UI.CooldownFill.BackgroundColor3 = Color3.new(1, 0.8, 0.2)
+                else
+                    UI.CooldownFill.BackgroundColor3 = Color3.new(0, 0.8, 0.4)
+                end
+            end
+        end
+    end)
+end
+
+-- === เริ่มต้นระบบ ===
+local function Start()
+    -- สร้าง UI
+    UI:Create()
+    
+    -- ตั้งค่าระบบ
+    TeleportGun:Initialize()
+    TeleportGun:SetupInput()
+    TeleportGun:UpdateCooldownUI()
+    
+    -- ตั้งค่าปุ่ม UI
+    UI.BtnToggle.MouseButton1Click:Connect(function()
+        TeleportGun:Toggle()
+    end)
+    
+    UI.BtnRecall.MouseButton1Click:Connect(function()
+        TeleportGun:Recall()
+    end)
+    
+    -- ซ่อน Crosshair ตอนเริ่ม
+    UI.Crosshair.Visible = false
+    
+    print("========================================")
+    print("🔫 TELEPORT GUN SYSTEM พร้อมทำงาน!")
+    print("📌 วิธีใช้:")
+    print("   - คลิกขวา: วาปไปที่เป้าหมาย")
+    print("   - ปุ่ม R: วาปกลับตำแหน่งเดิม")
+    print("   - UI: เปิด/ปิด และวาปกลับ")
+    print("========================================")
+end
+
+-- รอให้ Character โหลด
+if LocalPlayer.Character then
+    Start()
+else
+    LocalPlayer.CharacterAdded:Connect(Start)
+end
+
+-- รีเซ็ตเมื่อ Character เกิดใหม่
+LocalPlayer.CharacterAdded:Connect(function(char)
+    task.wait(1)
+    TeleportGun.Character = char
+    TeleportGun.Humanoid = char:WaitForChild("Humanoid")
+    TeleportGun.RootPart = char:WaitForChild("HumanoidRootPart")
+    TeleportGun.RecallPosition = TeleportGun.RootPart.Position
+    print("[TeleportGun] Character รีเซ็ตแล้ว")
+end)
